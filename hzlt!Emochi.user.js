@@ -1,0 +1,666 @@
+// ==UserScript==
+// @name         hzlt!Emochi
+// @namespace    local.marser
+// @version      0.1.0
+// @description  为 ChatGPT Web 增加 QQ 表情支持
+// @match        https://chatgpt.com/*
+// @run-at       document-idle
+// @grant        none
+// @noframes
+// ==/UserScript==
+(() => {
+  'use strict';
+  // Numeric entries from https://statics.aflare.top/qface/index.json (2026-12-26).
+  const names = {
+    0: '惊讶',
+    1: '撇嘴',
+    2: '色',
+    3: '发呆',
+    4: '得意',
+    5: '流泪',
+    6: '害羞',
+    7: '闭嘴',
+    8: '睡',
+    9: '大哭',
+    10: '尴尬',
+    11: '发怒',
+    12: '调皮',
+    13: '呲牙',
+    14: '微笑',
+    15: '难过',
+    16: '酷',
+    18: '抓狂',
+    19: '吐',
+    20: '偷笑',
+    21: '可爱',
+    22: '白眼',
+    23: '傲慢',
+    24: '饥饿',
+    25: '困',
+    26: '惊恐',
+    27: '流汗',
+    28: '憨笑',
+    29: '悠闲',
+    30: '奋斗',
+    31: '咒骂',
+    32: '疑问',
+    33: '嘘',
+    34: '晕',
+    35: '折磨',
+    36: '衰',
+    37: '骷髅',
+    38: '敲打',
+    39: '再见',
+    41: '发抖',
+    42: '爱情',
+    43: '跳跳',
+    46: '猪头',
+    49: '拥抱',
+    50: '人民币',
+    53: '蛋糕',
+    54: '闪电',
+    55: '炸弹',
+    56: '刀',
+    57: '足球',
+    59: '便便',
+    60: '咖啡',
+    61: '饭',
+    63: '玫瑰',
+    64: '凋谢',
+    66: '爱心',
+    67: '心碎',
+    69: '礼物',
+    74: '太阳',
+    75: '月亮',
+    76: '赞',
+    77: '踩',
+    78: '握手',
+    79: '胜利',
+    81: '红衣女孩',
+    85: '飞吻',
+    86: '怄火',
+    89: '西瓜',
+    96: '冷汗',
+    97: '擦汗',
+    98: '抠鼻',
+    99: '鼓掌',
+    100: '糗大了',
+    101: '坏笑',
+    102: '左哼哼',
+    103: '右哼哼',
+    104: '哈欠',
+    105: '鄙视',
+    106: '委屈',
+    107: '快哭了',
+    108: '阴险',
+    109: '左亲亲',
+    110: '吓',
+    111: '可怜',
+    112: '菜刀',
+    113: '啤酒',
+    114: '篮球',
+    115: '乒乓',
+    116: '示爱',
+    117: '瓢虫',
+    118: '抱拳',
+    119: '勾引',
+    120: '拳头',
+    121: '差劲',
+    122: '爱你',
+    123: 'NO',
+    124: 'OK',
+    125: '转圈',
+    126: '磕头',
+    127: '回头',
+    128: '跳绳',
+    129: '挥手',
+    130: '激动',
+    131: '街舞',
+    132: '献吻',
+    133: '左太极',
+    134: '右太极',
+    135: '招财猫',
+    136: '双喜',
+    137: '鞭炮',
+    138: '灯笼',
+    139: '发财',
+    140: 'K歌',
+    141: '购物袋',
+    142: '信封',
+    143: '帅',
+    144: '喝彩',
+    145: '祈祷',
+    146: '爆筋',
+    147: '棒棒糖',
+    148: '喝奶',
+    149: '面条',
+    150: '香蕉',
+    151: '飞机',
+    152: '汽车',
+    153: '高铁',
+    154: '列车',
+    155: '动车',
+    156: '云',
+    157: '下雨',
+    158: '钞票',
+    159: '熊猫',
+    160: '灯泡',
+    161: '风车',
+    162: '闹钟',
+    163: '雨伞',
+    164: '气球',
+    165: '戒指',
+    166: '沙发',
+    167: '卷纸',
+    168: '药',
+    169: '手枪',
+    170: '青蛙',
+    171: '茶',
+    172: '眨眼睛',
+    173: '泪奔',
+    174: '无奈',
+    175: '卖萌',
+    176: '小纠结',
+    177: '喷血',
+    178: '斜眼笑',
+    179: 'doge',
+    180: '惊喜',
+    181: '戳一戳',
+    182: '笑哭',
+    183: '我最美',
+    184: '河蟹',
+    185: '羊驼',
+    186: '栗子',
+    187: '幽灵',
+    188: '蛋',
+    189: '棋盘',
+    190: '菊花',
+    191: '肥皂',
+    192: '红包',
+    193: '大笑',
+    194: '不开心',
+    195: '围巾企鹅',
+    196: '侧身企鹅',
+    197: '冷漠',
+    198: '呃',
+    199: '好棒',
+    200: '求求',
+    201: '点赞',
+    202: '无聊',
+    203: '托脸',
+    204: '吃',
+    205: '送花',
+    206: '害怕',
+    207: '花痴',
+    208: '小样儿',
+    209: '企鹅服',
+    210: '飙泪',
+    211: '我不看',
+    212: '托腮',
+    213: '眼花企鹅',
+    214: '啵啵',
+    215: '糊脸',
+    216: '拍头',
+    217: '扯一扯',
+    218: '舔一舔',
+    219: '蹭一蹭',
+    220: '拽炸天',
+    221: '顶呱呱',
+    222: '抱抱',
+    223: '暴击',
+    224: '开枪',
+    225: '撩一撩',
+    226: '拍桌',
+    227: '拍手',
+    228: '恭喜',
+    229: '干杯',
+    230: '嘲讽',
+    231: '哼',
+    232: '佛系',
+    233: '掐一掐',
+    234: '惊呆',
+    235: '颤抖',
+    236: '啃头',
+    237: '偷看',
+    238: '扇脸',
+    239: '原谅',
+    240: '喷脸',
+    241: '生日快乐',
+    242: '头撞击',
+    243: '甩头',
+    244: '扔狗',
+    245: '加油必胜',
+    246: '加油抱抱',
+    247: '口罩护体',
+    260: '搬砖中',
+    261: '忙到飞起',
+    262: '脑阔疼',
+    263: '沧桑',
+    264: '捂脸',
+    265: '辣眼睛',
+    266: '哦哟',
+    267: '头秃',
+    268: '问号脸',
+    269: '暗中观察',
+    270: 'emm',
+    271: '吃瓜',
+    272: '呵呵哒',
+    273: '我酸了',
+    274: '太南了',
+    276: '辣椒酱',
+    277: '汪汪',
+    278: '汗',
+    279: '打脸',
+    280: '击掌',
+    281: '无眼笑',
+    282: '敬礼',
+    283: '狂笑',
+    284: '面无表情',
+    285: '摸鱼',
+    286: '魔鬼笑',
+    287: '哦',
+    288: '请',
+    289: '睁眼',
+    290: '敲开心',
+    291: '震惊',
+    292: '让我康康',
+    293: '摸锦鲤',
+    294: '期待',
+    295: '拿到红包',
+    296: '真好',
+    297: '拜谢',
+    298: '元宝',
+    299: '牛啊',
+    300: '胖三斤',
+    301: '好闪',
+    302: '左拜年',
+    303: '右拜年',
+    304: '红包包',
+    305: '右亲亲',
+    306: '牛气冲天',
+    307: '喵喵',
+    308: '求红包',
+    309: '谢红包',
+    310: '新年烟花',
+    311: '打call',
+    312: '变形',
+    313: '嗑到了',
+    314: '仔细分析',
+    315: '加油',
+    316: '我没事',
+    317: '菜汪',
+    318: '崇拜',
+    319: '比心',
+    320: '庆祝',
+    321: '老色痞',
+    322: '拒绝',
+    323: '嫌弃',
+    324: '吃糖',
+    325: '惊吓',
+    326: '生气',
+    327: '加一',
+    328: '错号',
+    329: '对号',
+    330: '完成',
+    331: '明白',
+    332: '举牌牌',
+    333: '烟花',
+    334: '虎虎生威',
+    335: '绿色小马',
+    336: '豹富',
+    337: '花朵脸',
+    338: '我想开了',
+    339: '舔屏',
+    340: '热化了',
+    341: '打招呼',
+    342: '酸Q',
+    343: '我方了',
+    344: '大怨种',
+    345: '红包多多',
+    346: '你真棒棒',
+    347: '大展宏兔',
+    348: '福萝卜',
+    349: '坚强',
+    350: '贴贴',
+    351: '敲敲',
+    352: '咦',
+    353: '拜托',
+    354: '尊嘟假嘟',
+    355: '耶',
+    356: '666',
+    357: '裂开',
+    358: '骰子',
+    359: '包剪锤',
+    360: '亲亲',
+    361: '狗狗笑哭',
+    362: '好兄弟',
+    363: '狗狗可怜',
+    364: '超级赞',
+    365: '狗狗生气',
+    366: '芒狗',
+    367: '狗狗疑问',
+    368: '奥特笑哭',
+    369: '彩虹',
+    370: '祝贺',
+    371: '冒泡',
+    372: '气呼呼',
+    373: '忙',
+    374: '波波流泪',
+    375: '超级鼓掌',
+    376: '跺脚',
+    377: '嗨',
+    378: '企鹅笑哭',
+    379: '企鹅流泪',
+    380: '真棒',
+    381: '路过',
+    382: 'emo',
+    383: '企鹅爱心',
+    384: '晚安',
+    385: '太气了',
+    386: '呜呜呜',
+    387: '太好笑',
+    388: '太头疼',
+    389: '太赞了',
+    390: '太头秃',
+    391: '太沧桑',
+    392: '龙年快乐',
+    393: '新年中龙',
+    394: '新年大龙',
+    395: '略略略',
+    396: '狼狗',
+    397: '抛媚眼',
+    398: '超级ok',
+    399: 'tui',
+    400: '快乐',
+    401: '超级转圈',
+    402: '别说话',
+    403: '出去玩',
+    404: '闪亮登场',
+    405: '好运来',
+    406: '姐是女王',
+    407: '我听听',
+    408: '臭美',
+    409: '送你花花',
+    410: '么么哒',
+    411: '一起嗨',
+    412: '开心',
+    413: '摇起来',
+    415: '划龙舟',
+    416: '中龙舟',
+    417: '大龙舟',
+    418: '填罐罐',
+    419: '火车',
+    420: '中火车',
+    421: '大火车',
+    422: '粽于等到你',
+    423: '复兴号',
+    424: '续标识',
+    425: '求放过',
+    426: '玩火',
+    427: '偷感',
+    428: '收到',
+    429: '蛇年快乐',
+    430: '蛇身',
+    431: '蛇尾',
+    432: '灵蛇献瑞',
+    433: '大鸽',
+    434: '鸽来了',
+    435: '关我鸟事',
+    436: '跟鸽走',
+    437: '鸽鸽生气',
+    438: '可靠',
+    439: '鸽瞅瞅',
+    440: '鸽喜欢',
+    441: '相信鸽',
+    442: '鸽王',
+    443: '戳一下',
+    444: '超级6',
+    445: '比个心',
+    446: '超级心碎',
+    447: '太赞了',
+    448: '放大招',
+    449: '+1',
+    450: '撇嘴',
+    451: '色',
+    452: '微笑',
+    453: '发呆',
+    454: '得意',
+    455: '害羞',
+    456: '闭嘴',
+    457: '睡',
+    458: '我吗',
+    459: '优雅',
+    460: '硬撑',
+    461: '宕机',
+    462: '无语',
+    463: '新年快乐',
+    464: '马上到',
+    465: '拆红包',
+    466: '羞羞哒',
+    467: '摇花手',
+    468: '失眠',
+    469: '坚毅',
+    470: '马到成功',
+    471: '深情',
+    472: '心动',
+    473: '爱意',
+    474: '给你一拳',
+    475: '干饭',
+    476: '不是吧',
+    477: '你懂的',
+    478: '对的对的',
+    479: '不对不对',
+    480: '散味儿',
+    481: '学习',
+    482: '热化了',
+    483: '略',
+    484: '比爱心',
+    485: '开学啦',
+    486: '开学啦2',
+    487: '开学啦3',
+    488: '开学大吉',
+    489: '知识增加',
+    490: '能送我吗',
+    491: '自信学霸',
+    492: '让我细品',
+    493: '又是早八',
+    494: '举杯邀月',
+    495: '兔来',
+    496: '阴晴圆缺',
+    497: '休假了',
+    498: '中!',
+    499: '观月C位',
+    500: '秋秋赏月',
+    501: '秋秋之约',
+    502: '秋秋泛舟',
+    503: '秋愿达成',
+    504: '同你玩',
+    505: '送花花',
+    506: '捡到宝了',
+    507: '被发现了',
+    508: '马可波罗',
+    509: '李白',
+    510: '妲己',
+    511: '朵莉亚',
+    512: '王者召唤',
+    513: '王者开大',
+    514: '王者连招',
+    515: '王者再战',
+    524: '朵莉亚',
+    525: '收到收到',
+    526: '欢迎',
+    527: '加一加一',
+    528: '雷神',
+    529: '史蒂夫',
+    530: '隐形女',
+    531: '镭射眼',
+    532: '英雄集结',
+    533: '一触即发',
+    534: '英雄大招',
+    535: '决战时刻',
+    536: '秋秋跨年',
+    538: '转圈圈',
+    539: '起来嗨',
+    540: '看烟花',
+    541: '期待跨年',
+    542: '发发发',
+    543: '元旦快乐',
+    544: '好运加持',
+  };
+  const alternatePreview = new Set([394, 417, 421, 431, 487, 502, 514, 534]);
+  // Numeric object keys iterate in ascending order. Prefer the larger ID except 太赞了.
+  const byName = new Map(Object.entries(names).map(([id, name]) => [name, id]));
+  byName.set('太赞了', '389');
+
+  const root = [
+    '[data-user-message-bubble]', '[data-response-body]',
+    '[data-message-author-role="assistant"]', '[data-message-author-role="user"]'
+  ].join(',');
+  const code = 'pre,code,[data-markdown-copy="inline-code"],[data-markdown-copy="code-block"],[data-code-block="true"]';
+  const skip = `${code},kbd,samp,a,button,textarea,input,svg,math,.katex,[contenteditable]:not([contenteditable="false"]),[data-emochi]`;
+  const pattern = /(!?):qq(?:\[([^\[\]\r\n]+)\]|:([0-9]+):)/g;
+  const css = document.createElement('style');
+  css.textContent = `
+    [data-emochi] > img { display: none; }
+    [data-emochi].emochi-ready {
+      display: inline-block; vertical-align: -.38em; position: relative;
+      max-width: 100%; line-height: 0;
+    }
+    [data-emochi].emochi-ready > img {
+      display: block; height: 1.65em; width: auto; max-width: 100%;
+      object-fit: contain; margin: 0; user-select: none;
+    }
+    [data-emochi].emochi-ready > span {
+      position: absolute; inset: 0; overflow: hidden; white-space: nowrap;
+      color: transparent; line-height: 1;
+    }
+    .emochi-line:has(> .emochi-ready)::before,
+    .emochi-line:has(> .emochi-ready)::after {
+      content: ''; display: block; height: .35em;
+    }
+    .emochi-line > [data-emochi].emochi-ready { vertical-align: middle; }
+    .emochi-line > [data-emochi].emochi-ready > img { height: 6em; }
+  `;
+  document.head.append(css);
+
+  function makeFace(id, token, large) {
+    const face = document.createElement('span');
+    face.dataset.emochi = id;
+    face.title = names[id];
+    const source = document.createElement('span');
+    source.textContent = token;
+    const img = new Image();
+    img.alt = '';
+    img.referrerPolicy = 'no-referrer';
+    img.onload = () => face.classList.add('emochi-ready');
+    img.onerror = () => img.remove(); // Leave the original token visible.
+    const suffix = alternatePreview.has(Number(id)) ? '_1' : '';
+    img.src = `https://statics.aflare.top/qface/${id}/gif/${id}${suffix}.gif`;
+    face.append(source, img);
+    if (!large) return face;
+    // Generated line breaks keep copied text free of layout-only newlines.
+    const line = document.createElement('span');
+    line.className = 'emochi-line';
+    line.append(face);
+    return line;
+  }
+
+  function renderText(box) {
+    if (box.closest(skip)) return;
+    const parts = [];
+    let text = '';
+
+    function flush() {
+      if (text.includes(':qq')) {
+        // Replace from right to left so earlier offsets stay valid after a split.
+        const matches = Array.from(text.matchAll(pattern));
+        let index = parts.length - 1;
+        for (const match of matches.reverse()) {
+          // ChatGPT sometimes leaves the Markdown emphasis inside brackets literal.
+          const id = match[3] ?? byName.get(match[2].replace(/^\*\*(.+)\*\*$/, '$1'));
+          if (!Object.hasOwn(names, id)) continue;
+          const end = match.index + match[0].length;
+          while (parts[index].start >= end) index--;
+          const last = parts[index];
+          while (parts[index].start > match.index) index--;
+          const first = parts[index];
+          const range = document.createRange();
+          range.setStart(first.node, match.index - first.start);
+          range.setEnd(last.node, end - last.start);
+          range.deleteContents();
+          range.insertNode(makeFace(id, match[0], match[1]));
+        }
+      }
+      parts.length = 0;
+      text = '';
+    }
+
+    // ChatGPT can wrap the leading ! or other token fragments in separate spans.
+    // Only join text across inline formatting, never across blocks or skipped nodes.
+    function visit(parent) {
+      for (let node = parent.firstChild; node; node = node.nextSibling) {
+        if (node.nodeType === Node.TEXT_NODE && node.length) {
+          parts.push({ node, start: text.length });
+          text += node.data;
+        } else if (node.nodeType === Node.ELEMENT_NODE) {
+          if (node.matches(skip)) {
+            flush();
+          } else if (node.matches('span,strong,b,em,i,s,del,u,mark,small,sub,sup')) {
+            visit(node);
+          } else {
+            flush();
+            visit(node);
+            flush();
+          }
+        }
+      }
+    }
+    visit(box);
+    flush();
+  }
+
+  function scan(box) {
+    if (!box.isConnected || box.closest('.result-streaming') || box.querySelector('.result-streaming')) return;
+    // Wait for ChatGPT to finish updating the assistant's text nodes.
+    const turn = box.closest('[data-talvt-turn-state]');
+    if (turn && turn.dataset.talvtTurnState !== 'complete' && !box.matches('[data-user-message-bubble],[data-message-author-role="user"]')) return;
+    renderText(box);
+    // Keep old attachment links clickable.
+    for (const a of box.querySelectorAll('a')) {
+      const m = /^QQ-(352|387|425|476)\.gif$/i.exec(a.textContent.trim());
+      if (m && !a.querySelector('[data-emochi]') && !a.closest(`${code},[contenteditable=true]`)) {
+        a.prepend(makeFace(m[1], '', false));
+      }
+    }
+  }
+  const pending = new Set();
+  let timer;
+  function queue(el) {
+    if (!el) return;
+    const box = el.closest(root);
+    if (box) pending.add(box);
+    else el.querySelectorAll(root).forEach(b=>pending.add(b));
+    if (!timer && pending.size) timer=setTimeout(()=>{
+      timer=0;
+      pending.forEach(scan);
+      pending.clear();
+    },160);
+  }
+  new MutationObserver(records=>{
+    for(const r of records) {
+      if(r.type==='characterData') queue(r.target.parentElement);
+      else if(r.type==='attributes') {
+        if (r.attributeName === 'data-talvt-turn-state' || (r.oldValue || '').includes('result-streaming')) {
+          queue(r.target);
+        }
+      } else {
+        if(r.target.closest(root)) queue(r.target);
+        else for(const n of r.addedNodes) if(n.nodeType===1) queue(n);
+      }
+    }
+  }).observe(document.body,{
+    subtree:true, childList:true, characterData:true, attributes:true,
+    attributeFilter:['class','data-talvt-turn-state'], attributeOldValue:true
+  });
+  queue(document.body);
+})();
