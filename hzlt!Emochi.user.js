@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         hzlt!Emochi
 // @namespace    local.marser
-// @version      0.3.0
-// @description  在 ChatGPT 输入框选择 QQ 表情，实时显示回复中的行内表情和超级表情
+// @version      0.4.0
+// @description  在 ChatGPT 输入框选择并渲染 QQ 表情，实时显示回复中的行内表情和超级表情
 // @match        https://chatgpt.com/*
 // @run-at       document-idle
 // @grant        none
@@ -568,7 +568,21 @@
     }
     [data-emochi].emochi-ready > span {
       position: absolute; inset: 0; overflow: hidden; white-space: nowrap;
-      color: transparent; line-height: 1;
+      color: transparent; line-height: 1; user-select: text;
+    }
+    [data-emochi].emochi-ready > span::selection {
+      color: transparent !important; background-color: transparent !important;
+      text-shadow: none !important;
+    }
+    [data-emochi].emochi-ready.emochi-selected {
+      background-image: linear-gradient(var(--emochi-selection, Highlight), var(--emochi-selection, Highlight));
+      background-repeat: no-repeat;
+      background-size: 100% var(--emochi-selection-height, 100%);
+      background-position: 0 var(--emochi-selection-top, 0);
+    }
+    .emochi-line > [data-emochi].emochi-selected {
+      background-image: none; background-color: var(--emochi-selection, Highlight);
+      border-radius: 18%;
     }
     .emochi-line:has(> .emochi-ready)::before,
     .emochi-line:has(> .emochi-ready)::after {
@@ -576,6 +590,19 @@
     }
     .emochi-line > [data-emochi].emochi-ready { vertical-align: middle; }
     .emochi-line > [data-emochi].emochi-ready > img { height: 6em; }
+    .emochi-input-token {
+      display: inline-block !important; width: 1.65em; height: 1.65em;
+      line-height: 0 !important; vertical-align: -.38em;
+      overflow: hidden; white-space: nowrap; margin: 0 1px; border-radius: 4px;
+      color: transparent !important; background: center / contain no-repeat var(--emochi-input-url);
+    }
+    .emochi-input-token::selection {
+      color: transparent !important; background-color: transparent !important;
+      text-shadow: none !important;
+    }
+    .emochi-input-token.emochi-input-selected {
+      background-color: var(--emochi-input-selection, Highlight);
+    }
   `;
   document.head.append(css);
 
@@ -587,6 +614,7 @@
     source.textContent = token;
     const img = new Image();
     img.alt = '';
+    img.draggable = false;
     img.referrerPolicy = 'no-referrer';
     img.onload = () => face.classList.add('emochi-ready');
     img.onerror = () => img.remove(); // Leave the original token visible.
@@ -736,7 +764,112 @@
     if (dirty.size && !frame) frame = requestAnimationFrame(flushPreviews);
   }
 
+  const readyFace = '[data-emochi].emochi-ready';
+  function selectionFace(node) {
+    const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    return element?.closest?.(readyFace);
+  }
+
+  // Snap only the two endpoints. Keep native text selection and clipboard handling.
+  let dragStart;
+  document.addEventListener('pointerdown', event => {
+    const face = event.button === 0 && !event.shiftKey && selectionFace(event.target);
+    dragStart = face ? { face, x: event.clientX, y: event.clientY } : null;
+  }, true);
+  document.addEventListener('pointercancel', () => { dragStart = null; }, true);
+  document.addEventListener('pointerup', event => {
+    const start = dragStart;
+    dragStart = null;
+    if (event.button !== 0) return;
+    const selection = getSelection();
+    const end = selectionFace(event.target);
+    if (start && start.face === end && Math.hypot(event.clientX - start.x, event.clientY - start.y) >= 4) {
+      selection.selectAllChildren(end.firstChild);
+      return;
+    }
+    if (!selection.rangeCount || selection.isCollapsed) return;
+    const anchor = start?.face || selectionFace(selection.anchorNode);
+    const focus = end || selectionFace(selection.focusNode);
+    if (!anchor && !focus) return;
+    const range = selection.getRangeAt(0);
+    const forward = range.startContainer === selection.anchorNode && range.startOffset === selection.anchorOffset;
+    const a = anchor?.firstChild || selection.anchorNode;
+    const b = focus?.firstChild || selection.focusNode;
+    selection.setBaseAndExtent(a, anchor ? (forward ? 0 : a.childNodes.length) : selection.anchorOffset,
+      b, focus ? (forward ? b.childNodes.length : 0) : selection.focusOffset);
+  }, true);
+
+  const highlighted = new Set();
+  const lineMetrics = new Map();
+  function selectionMetrics(face) {
+    const block = face.closest('p,li,h1,h2,h3,h4,h5,h6,blockquote') || face.parentElement;
+    if (!block) return null;
+    const text = getComputedStyle(block);
+    const box = getComputedStyle(face);
+    const props = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontStretch',
+      'fontVariationSettings', 'lineHeight', 'letterSpacing', 'wordSpacing',
+      'textRendering', 'direction', 'fontFeatureSettings', 'fontKerning'];
+    const key = [...props.map(prop => text[prop]), box.height, box.verticalAlign, box.lineHeight].join('|');
+    if (lineMetrics.has(key)) return lineMetrics.get(key);
+    // Native text selection paints the full line box, not the glyph bounds.
+    // A single-line probe with the same face measures that box in real layout.
+    const probe = document.createElement('div');
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.cssText = 'position:fixed;left:-10000px;top:0;visibility:hidden;pointer-events:none;white-space:nowrap;margin:0;padding:0;border:0';
+    for (const prop of props) probe.style[prop] = text[prop];
+    const sample = document.createElement('span');
+    sample.textContent = '字';
+    const clone = face.cloneNode(true);
+    clone.classList.remove('emochi-selected');
+    clone.removeAttribute('id');
+    for (const node of clone.querySelectorAll('[id]')) node.removeAttribute('id');
+    probe.append(sample, clone);
+    document.documentElement.append(probe);
+    const line = probe.getBoundingClientRect();
+    const copy = clone.getBoundingClientRect();
+    probe.remove();
+    const metrics = line.height > 0 ? { height: line.height, top: copy.top - line.top } : null;
+    lineMetrics.set(key, metrics);
+    return metrics;
+  }
+  function clearSelectionFace(face) {
+    face.classList.remove('emochi-selected');
+    face.style.removeProperty('--emochi-selection');
+    face.style.removeProperty('--emochi-selection-height');
+    face.style.removeProperty('--emochi-selection-top');
+    highlighted.delete(face);
+  }
+  function highlightSelection() {
+    const selection = getSelection();
+    const range = selection.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+    for (const face of highlighted) {
+      if (range && face.isConnected && range.intersectsNode(face.firstChild)) continue;
+      clearSelectionFace(face);
+    }
+    if (!range) return;
+    const common = range.commonAncestorContainer;
+    const scope = common.nodeType === Node.TEXT_NODE ? common.parentElement : common;
+    const single = selectionFace(scope);
+    const faces = single ? [single] : scope.querySelectorAll(readyFace);
+    let color;
+    for (const face of faces) {
+      if (highlighted.has(face) || !face.textContent || !range.intersectsNode(face.firstChild)) continue;
+      color ??= getComputedStyle(face, '::selection').backgroundColor;
+      if (color && color !== 'rgba(0, 0, 0, 0)') face.style.setProperty('--emochi-selection', color);
+      if (!face.closest('.emochi-line')) {
+        const metrics = selectionMetrics(face);
+        if (metrics) {
+          face.style.setProperty('--emochi-selection-height', metrics.height + 'px');
+          face.style.setProperty('--emochi-selection-top', metrics.top + 'px');
+        }
+      }
+      face.classList.add('emochi-selected');
+      highlighted.add(face);
+    }
+  }
+
   document.addEventListener('selectionchange', () => {
+    highlightSelection();
     for (const p of selected) queuePreview(p);
   });
 
@@ -974,6 +1107,230 @@
       editor.focus();
     }
   }, true);
+  const inputPluginKey = 'hzltEmochiInput$';
+  const editorViews = new WeakMap();
+  const boundEditors = new WeakSet();
+  const inputTokenCache = new WeakMap();
+  let inputTools;
+
+  function collectInputTokens(doc) {
+    if (inputTokenCache.has(doc)) return inputTokenCache.get(doc);
+    const tokens = [];
+    doc.descendants((node, pos) => {
+      if (!node.isText || node.marks.some(mark => mark.type.name === 'code')) return;
+      const parent = doc.resolve(pos).parent;
+      if (parent.type.spec.code || parent.type.name === 'code_block') return;
+      for (const match of node.text.matchAll(pattern)) {
+        const id = match[3] ?? byName.get(match[2].replace(/^\*\*(.+)\*\*$/, '$1'));
+        if (!Object.hasOwn(names, id)) continue;
+        tokens.push({
+          from: pos + match.index, to: pos + match.index + match[0].length,
+          id, large: !!match[1], token: match[0]
+        });
+      }
+    });
+    inputTokenCache.set(doc, tokens);
+    return tokens;
+  }
+
+  function findDecoration(set) {
+    let found = null;
+    function scan(value, depth) {
+      if (!value || depth > 8 || found) return;
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item && typeof item === 'object' && 'from' in item && 'to' in item && 'type' in item &&
+              typeof item.constructor?.inline === 'function') {
+            found = item;
+            return;
+          }
+          scan(item, depth + 1);
+          if (found) return;
+        }
+        return;
+      }
+      if (typeof value === 'object') {
+        for (const key of Object.keys(value)) {
+          if (key !== 'parent') scan(value[key], depth + 1);
+          if (found) return;
+        }
+      }
+    }
+    scan(set, 0);
+    return found;
+  }
+
+  function findInputTools(view) {
+    if (inputTools) return inputTools;
+    const state = view.state;
+    const emptyDoc = state.schema.topNodeType.createAndFill();
+    const SelectionCtor = state.selection.constructor;
+    let selection;
+    try {
+      selection = SelectionCtor.atStart ? SelectionCtor.atStart(emptyDoc) : SelectionCtor.create(emptyDoc, 0);
+    } catch { /* No empty probe available. */ }
+    const emptyState = selection
+      ? Object.assign(Object.create(Object.getPrototypeOf(state)), state, { doc: emptyDoc, selection })
+      : null;
+    function find(st) {
+      if (!st) return null;
+      for (const plugin of st.plugins) {
+        if (typeof plugin.props?.decorations !== 'function') continue;
+        try {
+          const set = plugin.props.decorations.call(plugin, st);
+          const decoration = findDecoration(set);
+          if (decoration) return { set, decoration };
+        } catch { /* Plugin may expect extra state fields. */ }
+      }
+      return null;
+    }
+    const result = find(state) || find(emptyState);
+    const Plugin = state.plugins[0]?.constructor;
+    if (!result || !Plugin || typeof result.set?.constructor?.create !== 'function' ||
+        typeof result.decoration.constructor.inline !== 'function') return null;
+    inputTools = {
+      Plugin,
+      Decoration: result.decoration.constructor,
+      DecorationSet: result.set.constructor,
+      TextSelection: emptyState?.selection?.constructor || SelectionCtor
+    };
+    return inputTools;
+  }
+
+  function findComposerView(editor) {
+    for (let node = editor; node; node = node.parentElement) {
+      const key = Object.keys(node).find(name =>
+        name.startsWith('__reactFiber$') || name.startsWith('__reactInternalInstance$'));
+      if (!key) continue;
+      let fiber = node[key];
+      for (let depth = 0; fiber && depth < 60; fiber = fiber.return, depth++) {
+        const props = fiber.memoizedProps || fiber.pendingProps;
+        const view = props?.composerController?.view || props?.view;
+        if (view && (view.dom === editor || view.dom?.contains?.(editor))) return view;
+      }
+    }
+    return null;
+  }
+
+  function ensureInputPlugin(editor) {
+    let view = editorViews.get(editor);
+    if (!view || view.isDestroyed?.() || view.dom !== editor) {
+      view = findComposerView(editor);
+      if (!view) return false;
+      editorViews.set(editor, view);
+    }
+    const state = view.state;
+    if (state.plugins.some(plugin => String(plugin.key?.key ?? plugin.key) === inputPluginKey)) return true;
+    const tools = findInputTools(view);
+    if (!tools) return false;
+    const selectionColor = getComputedStyle(editor, '::selection').backgroundColor;
+    if (selectionColor && selectionColor !== 'rgba(0, 0, 0, 0)') {
+      editor.style.setProperty('--emochi-input-selection', selectionColor);
+    }
+    const { Plugin, Decoration, DecorationSet, TextSelection } = tools;
+    const plugin = new Plugin({
+      key: { key: inputPluginKey },
+      props: {
+        decorations(state) {
+          const selection = state.selection;
+          const decorations = collectInputTokens(state.doc).map(token => {
+            const selected = !selection.empty && selection.from < token.to && selection.to > token.from;
+            return Decoration.inline(token.from, token.to, {
+              nodeName: 'span',
+              class: 'emochi-input-token' + (selected ? ' emochi-input-selected' : ''),
+              'data-emochi-input': token.id,
+              title: (token.large ? '超级表情 · ' : '') + names[token.id] + ' · ' + token.id,
+              style: `--emochi-input-url:url("${gifUrl(token.id)}")`
+            });
+          });
+          return DecorationSet.create(state.doc, decorations);
+        },
+        handleKeyDown(view, event) {
+          if (view.composing || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return false;
+          const state = view.state;
+          const tokens = collectInputTokens(state.doc);
+          if (!tokens.length) return false;
+          const selection = state.selection;
+          if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            const pos = selection.head;
+            const token = event.key === 'ArrowLeft'
+              ? tokens.find(t => pos > t.from && pos <= t.to)
+              : tokens.find(t => pos >= t.from && pos < t.to);
+            if (!token) return false;
+            const next = event.key === 'ArrowLeft' ? token.from : token.to;
+            const nextSelection = event.shiftKey
+              ? TextSelection.create(state.doc, selection.anchor, next)
+              : TextSelection.create(state.doc, next);
+            view.dispatch(state.tr.setSelection(nextSelection));
+            return true;
+          }
+          if (!selection.empty) return false;
+          if (event.key === 'Backspace' || event.key === 'Delete') {
+            const pos = selection.head;
+            const token = event.key === 'Backspace'
+              ? tokens.find(t => pos > t.from && pos <= t.to)
+              : tokens.find(t => pos >= t.from && pos < t.to);
+            if (!token) return false;
+            view.dispatch(state.tr.delete(token.from, token.to));
+            return true;
+          }
+          return false;
+        },
+        handleDOMEvents: {
+          click(view, event) {
+            if (event.button !== 0 || event.shiftKey || view.composing) return false;
+            const span = event.target.closest?.('.emochi-input-token');
+            if (!span || !view.dom.contains(span)) return false;
+            const state = view.state;
+            if (!state.selection.empty) return false;
+            let from;
+            try { from = view.posAtDOM(span.firstChild, 0); } catch { return false; }
+            const token = collectInputTokens(state.doc).find(t => t.from === from);
+            if (!token) return false;
+            const rect = span.getBoundingClientRect();
+            const pos = event.clientX > rect.left + rect.width / 2 ? token.to : token.from;
+            view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, pos)));
+            return true;
+          }
+        }
+      }
+    });
+    view.updateState(state.reconfigure({ plugins: [...state.plugins, plugin] }));
+    return true;
+  }
+
+  function normalizeInputCaret(editor) {
+    if (!editor?.isConnected || document.activeElement !== editor) return;
+    const selection = getSelection();
+    if (!selection.rangeCount || !selection.isCollapsed) return;
+    const node = selection.anchorNode;
+    const span = node?.nodeType === Node.TEXT_NODE
+      ? node.parentElement?.closest?.('.emochi-input-token') : null;
+    if (!span || !editor.contains(span) || node.parentElement !== span) return;
+    const offset = selection.anchorOffset;
+    if (offset !== 0 && offset !== node.length) return;
+    const parent = span.parentNode;
+    const index = Array.prototype.indexOf.call(parent.childNodes, span);
+    const range = document.createRange();
+    range.setStart(parent, offset === 0 ? index : index + 1);
+    range.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  function bindInputEditor(editor) {
+    if (boundEditors.has(editor)) {
+      ensureInputPlugin(editor);
+      return;
+    }
+    boundEditors.add(editor);
+    const sync = () => ensureInputPlugin(editor);
+    editor.addEventListener('focus', sync);
+    editor.addEventListener('input', sync);
+    editor.addEventListener('compositionend', sync);
+    if (!sync()) requestAnimationFrame(sync);
+  }
+
   function mountPicker() {
     const add = document.querySelector('[data-composer-navigation-target="add-context"], #composer-plus-btn');
     const input = add?.closest('form')?.querySelector('[contenteditable=true].ProseMirror');
@@ -983,9 +1340,13 @@
       editor = input;
     }
     if (toggle.previousElementSibling !== add) add.after(toggle);
+    bindInputEditor(input);
   }
   mountPicker();
-  document.addEventListener('selectionchange', rememberCaret);
+  document.addEventListener('selectionchange', () => {
+    rememberCaret();
+    if (editor) normalizeInputCaret(editor);
+  });
 
   new MutationObserver(records=>{
     if (!toggle.isConnected || !editor?.isConnected) {
