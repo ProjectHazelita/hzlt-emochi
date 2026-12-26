@@ -575,13 +575,15 @@
       text-shadow: none !important;
     }
     [data-emochi].emochi-ready.emochi-selected {
-      background-image: linear-gradient(var(--emochi-selection, Highlight), var(--emochi-selection, Highlight));
-      background-repeat: no-repeat;
-      background-size: 100% var(--emochi-selection-height, 100%);
-      background-position: 0 var(--emochi-selection-top, 0);
+      isolation: isolate;
     }
-    .emochi-line > [data-emochi].emochi-selected {
-      background-image: none; background-color: var(--emochi-selection, Highlight);
+    /* The native selection can extend beyond both edges of the image. */
+    [data-emochi].emochi-ready.emochi-selected::before {
+      content: ''; position: absolute; inset-inline: 0; z-index: -1; pointer-events: none;
+      top: var(--emochi-selection-top, 0); height: var(--emochi-selection-height, 100%);
+      background-color: var(--emochi-selection, Highlight);
+    }
+    .emochi-line > [data-emochi].emochi-ready.emochi-selected::before {
       border-radius: 18%;
     }
     .emochi-line:has(> .emochi-ready)::before,
@@ -592,10 +594,30 @@
     .emochi-line > [data-emochi].emochi-ready > img { height: 6em; }
     .emochi-input-token {
       display: inline-block !important; width: 1.65em; height: 1.65em;
-      line-height: 0 !important; vertical-align: -.38em;
-      overflow: hidden; white-space: nowrap; margin: 0 1px; border-radius: 4px;
+      line-height: 1.65em !important; vertical-align: -.38em;
+      overflow: clip; contain: layout; white-space: nowrap; margin: 0 1px; border-radius: 4px;
       color: transparent !important; background: center / contain no-repeat var(--emochi-input-url);
     }
+    .emochi-input-super { position: relative; }
+    .emochi-input-super::before {
+      content: ''; position: absolute; bottom: 0; right: 1px; pointer-events: none;
+      width: .7em; height: .7em; border-radius: 50%;
+      box-shadow: 0 0 0 1px var(--bg-primary, Canvas);
+      background: var(--color-background-accent-solid, #8839ef) center / contain no-repeat
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='white' d='M9.8 1.5 3.5 9h4l-1.3 5.5L12.5 7h-4z'/%3E%3C/svg%3E");
+    }
+    .ProseMirror:focus:has(.emochi-caret-before, .emochi-caret-after) { caret-color: transparent; }
+    .ProseMirror:focus :is(.emochi-caret-before, .emochi-caret-after) {
+      position: relative; color: inherit !important; -webkit-text-fill-color: transparent;
+    }
+    .ProseMirror:focus :is(.emochi-caret-before, .emochi-caret-after)::after {
+      content: ''; position: absolute; top: 50%; transform: translateY(-50%);
+      height: 1.2em; width: 1px; background: currentColor; pointer-events: none;
+      animation: emochi-blink 1.06s steps(1) infinite;
+    }
+    .emochi-caret-before::after { inset-inline-start: 0; }
+    .emochi-caret-after::after { inset-inline-end: 0; }
+    @keyframes emochi-blink { 50% { opacity: 0; } }
     .emochi-input-token::selection {
       color: transparent !important; background-color: transparent !important;
       text-shadow: none !important;
@@ -828,7 +850,7 @@
     const line = probe.getBoundingClientRect();
     const copy = clone.getBoundingClientRect();
     probe.remove();
-    const metrics = line.height > 0 ? { height: line.height, top: copy.top - line.top } : null;
+    const metrics = line.height > 0 ? { height: line.height, top: line.top - copy.top } : null;
     lineMetrics.set(key, metrics);
     return metrics;
   }
@@ -1230,14 +1252,24 @@
     const { Plugin, Decoration, DecorationSet, TextSelection } = tools;
     const plugin = new Plugin({
       key: { key: inputPluginKey },
+      view() {
+        return { update: () => normalizeInputCaret(editor) };
+      },
       props: {
         decorations(state) {
           const selection = state.selection;
-          const decorations = collectInputTokens(state.doc).map(token => {
+          const tokens = collectInputTokens(state.doc);
+          const decorations = tokens.map((token, i) => {
+            let caret = '';
+            if (selection.empty && !view.composing) {
+              if (selection.head === token.from) caret = ' emochi-caret-before';
+              else if (selection.head === token.to && tokens[i + 1]?.from !== token.to) caret = ' emochi-caret-after';
+            }
             const selected = !selection.empty && selection.from < token.to && selection.to > token.from;
             return Decoration.inline(token.from, token.to, {
               nodeName: 'span',
-              class: 'emochi-input-token' + (selected ? ' emochi-input-selected' : ''),
+              class: 'emochi-input-token' + (token.large ? ' emochi-input-super' : '') +
+                (selected ? ' emochi-input-selected' : caret),
               'data-emochi-input': token.id,
               title: (token.large ? '超级表情 · ' : '') + names[token.id] + ' · ' + token.id,
               style: `--emochi-input-url:url("${gifUrl(token.id)}")`
@@ -1299,23 +1331,18 @@
     return true;
   }
 
+  // Keep subsequent input outside the decorated source text.
   function normalizeInputCaret(editor) {
-    if (!editor?.isConnected || document.activeElement !== editor) return;
+    if (document.activeElement !== editor || editorViews.get(editor)?.composing) return;
     const selection = getSelection();
-    if (!selection.rangeCount || !selection.isCollapsed) return;
     const node = selection.anchorNode;
-    const span = node?.nodeType === Node.TEXT_NODE
-      ? node.parentElement?.closest?.('.emochi-input-token') : null;
-    if (!span || !editor.contains(span) || node.parentElement !== span) return;
+    if (!selection.isCollapsed || node?.nodeType !== Node.TEXT_NODE) return;
+    const token = node.parentElement;
+    if (!token?.classList.contains('emochi-input-token') || !editor.contains(token)) return;
     const offset = selection.anchorOffset;
     if (offset !== 0 && offset !== node.length) return;
-    const parent = span.parentNode;
-    const index = Array.prototype.indexOf.call(parent.childNodes, span);
-    const range = document.createRange();
-    range.setStart(parent, offset === 0 ? index : index + 1);
-    range.collapse(true);
-    selection.removeAllRanges();
-    selection.addRange(range);
+    const index = Array.prototype.indexOf.call(token.parentNode.childNodes, token);
+    selection.collapse(token.parentNode, index + (offset ? 1 : 0));
   }
 
   function bindInputEditor(editor) {
@@ -1344,8 +1371,8 @@
   }
   mountPicker();
   document.addEventListener('selectionchange', () => {
-    rememberCaret();
     if (editor) normalizeInputCaret(editor);
+    rememberCaret();
   });
 
   new MutationObserver(records=>{
