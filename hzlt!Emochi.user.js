@@ -1,8 +1,13 @@
 // ==UserScript==
 // @name         hzlt!Emochi
-// @namespace    local.marser
+// @namespace    https://github.com/ProjectHazelita
+// @author       Project Hazelita
 // @version      0.4.0
 // @description  在 ChatGPT 输入框选择并渲染 QQ 表情，实时显示回复中的行内表情和超级表情
+// @homepageURL  https://github.com/ProjectHazelita/hzlt-emochi
+// @supportURL   https://github.com/ProjectHazelita/hzlt-emochi/issues
+// @updateURL    https://raw.githubusercontent.com/ProjectHazelita/hzlt-emochi/main/hzlt!Emochi.user.js
+// @downloadURL  https://raw.githubusercontent.com/ProjectHazelita/hzlt-emochi/main/hzlt!Emochi.user.js
 // @match        https://chatgpt.com/*
 // @run-at       document-idle
 // @grant        none
