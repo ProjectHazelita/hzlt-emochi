@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         hzlt!Emochi
 // @namespace    local.marser
-// @version      0.1.0
-// @description  为 ChatGPT Web 增加 QQ 表情支持
+// @version      0.3.0
+// @description  在 ChatGPT 输入框选择 QQ 表情，实时显示回复中的行内表情和超级表情
 // @match        https://chatgpt.com/*
 // @run-at       document-idle
 // @grant        none
@@ -517,10 +517,46 @@
     '[data-message-author-role="assistant"]', '[data-message-author-role="user"]'
   ].join(',');
   const code = 'pre,code,[data-markdown-copy="inline-code"],[data-markdown-copy="code-block"],[data-code-block="true"]';
+  const streaming = '[data-talvt-turn-state="in_progress"] [data-markdown-text-style="assistant-message"]';
+  const preview = '[data-emochi-preview]';
   const skip = `${code},kbd,samp,a,button,textarea,input,svg,math,.katex,[contenteditable]:not([contenteditable="false"]),[data-emochi]`;
   const pattern = /(!?):qq(?:\[([^\[\]\r\n]+)\]|:([0-9]+):)/g;
+  function gifUrl(id) {
+    const suffix = alternatePreview.has(Number(id)) ? '_1' : '';
+    return `https://statics.aflare.top/qface/${id}/gif/${id}${suffix}.gif`;
+  }
   const css = document.createElement('style');
   css.textContent = `
+    #emochi-toggle, #emochi-picker button {
+      display: grid; place-items: center; cursor: pointer; border: none;
+      color: inherit; background: transparent; padding: 0; border-radius: 9px;
+    }
+    #emochi-toggle { width: 36px; height: 36px; flex: none; border-radius: 50%; }
+    #emochi-toggle:hover, #emochi-toggle[aria-expanded=true], #emochi-picker button:hover {
+      background: color-mix(in srgb, currentColor 8%, transparent);
+    }
+    #emochi-picker {
+      --cols: 10; --cell: 46px; --line: color-mix(in srgb, currentColor 11%, transparent);
+      position: fixed; inset: auto; margin: 0; padding: 0; overflow: hidden;
+      width: min(496px, 100vw - 20px); border: 1px solid var(--line); border-radius: 18px;
+      color: var(--text-primary, CanvasText); background: var(--bg-primary, Canvas);
+      box-shadow: 0 8px 36px #0002; font: 14px/1.4 system-ui, sans-serif;
+    }
+    #emochi-picker:popover-open { display: flex; flex-direction: column; }
+    #emochi-picker section { padding: 0 14px; }
+    #emochi-picker h3 { margin: 12px 6px 5px; font: 500 13px/20px system-ui; opacity: .68; }
+    #emochi-picker .faces { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-auto-rows: var(--cell); }
+    #emochi-picker .recent { height: calc(2 * var(--cell)); overflow: hidden; }
+    #emochi-picker .recent:empty::before { content: '选过的表情会出现在这里'; grid-column: 1/-1; grid-row: span 2; place-self: center; opacity: .52; font-size: 13px; }
+    #emochi-picker .catalog { height: calc(5 * var(--cell) + 44px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+    #emochi-picker img { width: min(32px, 88%); height: 32px; object-fit: contain; }
+    #emochi-picker footer { display: flex; gap: 6px; padding: 7px 10px; border-top: 1px solid var(--line); }
+    #emochi-picker footer button { flex: 1; height: 36px; font-weight: 500; }
+    #emochi-picker button[aria-pressed=true] { background: color-mix(in srgb, currentColor 10%, transparent); }
+    @media(max-width: 470px) { #emochi-picker { --cols: 7; --cell: 40px; } }
+    @media(max-height: 650px) { #emochi-picker { --cell: 36px; } }
+    [data-emochi-preview] + [data-emochi-source] { display: none !important; }
+    [data-emochi-preview] span { animation: none !important; }
     [data-emochi] > img { display: none; }
     [data-emochi].emochi-ready {
       display: inline-block; vertical-align: -.38em; position: relative;
@@ -554,8 +590,7 @@
     img.referrerPolicy = 'no-referrer';
     img.onload = () => face.classList.add('emochi-ready');
     img.onerror = () => img.remove(); // Leave the original token visible.
-    const suffix = alternatePreview.has(Number(id)) ? '_1' : '';
-    img.src = `https://statics.aflare.top/qface/${id}/gif/${id}${suffix}.gif`;
+    img.src = gifUrl(id);
     face.append(source, img);
     if (!large) return face;
     // Generated line breaks keep copied text free of layout-only newlines.
@@ -565,7 +600,7 @@
     return line;
   }
 
-  function renderText(box) {
+  function renderText(box, createFace = makeFace) {
     if (box.closest(skip)) return;
     const parts = [];
     let text = '';
@@ -573,7 +608,9 @@
     function flush() {
       if (text.includes(':qq')) {
         // Replace from right to left so earlier offsets stay valid after a split.
-        const matches = Array.from(text.matchAll(pattern));
+        // Until Markdown closes a code span, ChatGPT may expose it as plain text.
+        const tick = box.matches(preview) ? text.indexOf('`') : -1;
+        const matches = Array.from((tick < 0 ? text : text.slice(0, tick)).matchAll(pattern));
         let index = parts.length - 1;
         for (const match of matches.reverse()) {
           // ChatGPT sometimes leaves the Markdown emphasis inside brackets literal.
@@ -588,7 +625,7 @@
           range.setStart(first.node, match.index - first.start);
           range.setEnd(last.node, end - last.start);
           range.deleteContents();
-          range.insertNode(makeFace(id, match[0], match[1]));
+          range.insertNode(createFace(id, match[0], match[1]));
         }
       }
       parts.length = 0;
@@ -619,6 +656,90 @@
     flush();
   }
 
+  // Keep ChatGPT's live text nodes intact. A sibling participates in normal flow,
+  // so wrapping, zoom, scrolling and selection work without measuring the viewport.
+  const mirrors = new Map();
+  const dirty = new Set();
+  const selected = new Set();
+  let frame = 0;
+
+  function recycleFaces(copy) {
+    const pool = new Map();
+    // renderText replaces tokens from the right within each inline run.
+    for (const face of copy.querySelectorAll('[data-emochi]')) {
+      const token = face.textContent;
+      if (!pool.has(token)) pool.set(token, []);
+      pool.get(token).push(face.closest('.emochi-line') || face);
+    }
+    return (id, token, large) => pool.get(token)?.pop() ?? makeFace(id, token, large);
+  }
+
+  function removePreview(p) {
+    const copy = mirrors.get(p);
+    if (!copy) return;
+    p.removeAttribute('data-emochi-source');
+    copy.remove();
+    mirrors.delete(p);
+  }
+
+  function updatePreview(p) {
+    const old = mirrors.get(p);
+    const selection = getSelection();
+    if (p.isConnected && (old || p.closest(streaming)) && !selection.isCollapsed && selection.containsNode(old || p, true)) {
+      selected.add(p);
+      return;
+    }
+    selected.delete(p);
+    const turn = p.closest('[data-talvt-turn-state]');
+    if (!p.isConnected || !p.closest(streaming)) {
+      if (old && p.isConnected && turn?.dataset.talvtTurnState === 'complete' && !p.closest('.result-streaming')) {
+        renderText(p, recycleFaces(old));
+      }
+      removePreview(p);
+      return;
+    }
+    if (!p.textContent.includes(':qq') || p.closest(`${skip},table`) ||
+        p.querySelector('button,input,textarea,video,canvas,iframe,svg,math,.katex,img,[contenteditable]')) {
+      removePreview(p);
+      return;
+    }
+    const copy = p.cloneNode(true);
+    copy.removeAttribute('data-emochi-source');
+    copy.removeAttribute('id');
+    for (const el of copy.querySelectorAll('[id]')) el.removeAttribute('id');
+    copy.dataset.emochiPreview = '';
+    renderText(copy, old ? recycleFaces(old) : makeFace);
+    if (!copy.querySelector('[data-emochi]')) {
+      removePreview(p);
+      return;
+    }
+    p.dataset.emochiSource = '';
+    old?.remove();
+    p.before(copy);
+    mirrors.set(p, copy);
+  }
+
+  function flushPreviews() {
+    frame = 0;
+    for (const p of dirty) updatePreview(p);
+    dirty.clear();
+  }
+
+  function queuePreview(el) {
+    if (!el || el.closest(preview)) return;
+    const p = el.closest('p');
+    if (p) {
+      if (mirrors.has(p) || selected.has(p) || p.closest(streaming)) dirty.add(p);
+    } else {
+      for (const child of el.querySelectorAll(`${streaming} p:not(${preview})`)) dirty.add(child);
+    }
+    if (dirty.size && !frame) frame = requestAnimationFrame(flushPreviews);
+  }
+
+  document.addEventListener('selectionchange', () => {
+    for (const p of selected) queuePreview(p);
+  });
+
   function scan(box) {
     if (!box.isConnected || box.closest('.result-streaming') || box.querySelector('.result-streaming')) return;
     // Wait for ChatGPT to finish updating the assistant's text nodes.
@@ -646,8 +767,241 @@
       pending.clear();
     },160);
   }
+  // QFace snowluma.is_super determines ordering only. Both modes accept every ID.
+  const nativeSuper = new Set([
+    5, 53, 74, 75, 114, 137, 181, 311, 312, 314, 317, 318, 319, 320, 324, 325,
+    326, 333, 337, 338, 339, 341, 342, 343, 344, 345, 346, 349, 350, 351, 358, 359,
+    360, 361, 362, 363, 364, 365, 366, 367, 368, 369, 370, 371, 372, 373, 374, 375,
+    376, 377, 378, 379, 380, 381, 382, 383, 384, 385, 386, 387, 388, 389, 390, 391,
+    392, 393, 394, 395, 396, 397, 398, 399, 400, 401, 402, 403, 404, 405, 406, 407,
+    408, 409, 410, 411, 412, 413, 415, 416, 417, 418, 419, 420, 421, 422, 423, 424,
+    425, 426, 427, 429, 430, 431, 432, 433, 434, 435, 436, 437, 438, 439, 440, 441,
+    442, 450, 451, 452, 453, 454, 455, 456, 457, 458, 459, 460, 461, 462, 463, 464,
+    465, 466, 467, 468, 469, 471, 472, 473, 474, 475, 476, 477, 478, 479, 480, 481,
+    482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493, 494, 495, 496, 497,
+    498, 499, 500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513,
+    514, 515, 524, 528, 529, 530, 531, 532, 533, 534, 535, 536,
+  ]);
+  const ids = Object.keys(names);
+  const nativeIds = ids.filter(id => nativeSuper.has(+id));
+  const otherIds = ids.filter(id => !nativeSuper.has(+id));
+  const toggle = document.createElement('button');
+  toggle.id = 'emochi-toggle';
+  toggle.type = 'button';
+  toggle.title = 'QQ 表情';
+  toggle.setAttribute('aria-label', toggle.title);
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.setAttribute('aria-controls', 'emochi-picker');
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  icon.setAttribute('width', '22');
+  icon.setAttribute('height', '22');
+  icon.setAttribute('viewBox', '0 0 24 24');
+  const path = document.createElementNS(icon.namespaceURI, 'path');
+  path.setAttribute('d', 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M8.5 9v1 M15.5 9v1 M8 14a4.6 4.6 0 0 0 8 0');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.8');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('fill', 'none');
+  icon.append(path);
+  toggle.append(icon);
+
+  const picker = document.createElement('div');
+  picker.id = 'emochi-picker';
+  picker.popover = 'manual';
+  picker.setAttribute('role', 'dialog');
+  picker.setAttribute('aria-label', 'QQ 表情');
+  const historySection = document.createElement('section');
+  const recent = document.createElement('div');
+  recent.className = 'faces recent';
+  const catalog = document.createElement('section');
+  catalog.className = 'catalog';
+  const footer = document.createElement('footer');
+  picker.append(historySection, catalog, footer);
+  document.body.append(picker);
+  let large = false;
+  let editor;
+  let savedRange;
+  const historyKey = () => 'hzlt.emochi.recent.' + (large ? 'super' : 'normal');
+  const pngUrl = id => 'https://statics.aflare.top/qface/' + id + '/png/' + id + '.png';
+  const previews = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const img = entry.target;
+      if (!img.hasAttribute('src')) img.src = pngUrl(img.parentNode.dataset.id);
+      previews.unobserve(img);
+    }
+  }, { root: catalog, rootMargin: '80px' });
+
+  function heading(label) {
+    const h = document.createElement('h3');
+    h.textContent = label;
+    return h;
+  }
+  historySection.append(heading('最近表情'), recent);
+
+  function tile(id, lazy) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.id = id;
+    button.title = names[id] + ' · ' + id;
+    button.setAttribute('aria-label', button.title);
+    const img = new Image();
+    img.alt = '';
+    img.referrerPolicy = 'no-referrer';
+    button.append(img);
+    if (lazy) previews.observe(img);
+    else img.src = pngUrl(id);
+    return button;
+  }
+
+  let historyIds = [];
+  function showRecent() {
+    const limit = 2 * Number(getComputedStyle(picker).getPropertyValue('--cols'));
+    recent.replaceChildren(...historyIds.slice(0, limit).map(id => tile(id, false)));
+  }
+
+  function showMode(superMode) {
+    large = superMode;
+    try {
+      const stored = JSON.parse(localStorage.getItem(historyKey()) || '[]');
+      historyIds = stored.filter(id => Object.hasOwn(names, id));
+    } catch { historyIds = []; }
+    showRecent();
+    for (const button of footer.children) {
+      button.setAttribute('aria-pressed', String(button === footer.children[Number(large)]));
+    }
+    previews.disconnect();
+    catalog.replaceChildren();
+    function group(label, list) {
+      const grid = document.createElement('div');
+      grid.className = 'faces';
+      grid.append(...list.map(id => tile(id, true)));
+      catalog.append(heading(label), grid);
+    }
+    if (large) {
+      group('原生超级表情', nativeIds);
+      group('其他表情', otherIds);
+    } else group('全部表情', ids);
+    catalog.scrollTop = 0;
+  }
+
+  for (const label of ['普通表情', '超级表情']) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.onclick = () => showMode(button === footer.lastChild);
+    footer.append(button);
+  }
+  for (const event of ['mouseover', 'mouseout']) {
+    picker.addEventListener(event, e => {
+      const button = e.target.closest('button[data-id]');
+      if (!button || button.contains(e.relatedTarget)) return;
+      const id = button.dataset.id;
+      button.firstChild.src = event === 'mouseover' ? gifUrl(id) : pngUrl(id);
+    });
+  }
+
+  function rememberCaret() {
+    const selection = getSelection();
+    if (selection.rangeCount && editor?.contains(selection.anchorNode) && editor.contains(selection.focusNode)) {
+      savedRange = selection.getRangeAt(0).cloneRange();
+    }
+  }
+  toggle.onmousedown = picker.onmousedown = event => {
+    if (event.target.closest('button')) event.preventDefault();
+  };
+  picker.addEventListener('click', event => {
+    const id = event.target.closest('button[data-id]')?.dataset.id;
+    if (!id || !editor?.isConnected) return;
+    // selectionchange may still be queued after an arrow key or a drag.
+    rememberCaret();
+    const token = (large ? '!' : '') + (byName.get(names[id]) === id ? ':qq[' + names[id] + ']' : ':qq:' + id + ':');
+    editor.focus();
+    if (savedRange && editor.contains(savedRange.commonAncestorContainer)) {
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(savedRange);
+    }
+    // Use the browser's editing transaction so ProseMirror handles input and undo.
+    if (!document.execCommand('insertText', false, token)) return;
+    rememberCaret();
+    historyIds = [id, ...historyIds.filter(prev => prev !== id)].slice(0, 20);
+    try { localStorage.setItem(historyKey(), JSON.stringify(historyIds)); } catch { /* Session only. */ }
+    showRecent();
+  });
+
+  function positionPicker() {
+    const form = toggle.closest('form');
+    if (!form) return closePicker();
+    const rect = form.getBoundingClientRect();
+    const above = rect.top - 18;
+    const below = innerHeight - rect.bottom - 18;
+    const flip = above < 300 && below > above;
+    picker.style.maxHeight = Math.max(0, flip ? below : above) + 'px';
+    picker.style.left = Math.max(10, Math.min(rect.left, innerWidth - picker.offsetWidth - 10)) + 'px';
+    picker.style.top = (flip ? rect.bottom + 8 : rect.top - picker.offsetHeight - 8) + 'px';
+  }
+  const resize = new ResizeObserver(positionPicker);
+  function closePicker() {
+    resize.disconnect();
+    previews.disconnect();
+    picker.hidePopover();
+    toggle.setAttribute('aria-expanded', 'false');
+    catalog.replaceChildren();
+    recent.replaceChildren();
+  }
+  toggle.onclick = () => {
+    if (picker.matches(':popover-open')) return closePicker();
+    rememberCaret();
+    picker.showPopover();
+    toggle.setAttribute('aria-expanded', 'true');
+    showMode(large);
+    positionPicker();
+    resize.observe(toggle.closest('form'));
+  };
+  window.addEventListener('resize', () => {
+    if (!picker.matches(':popover-open')) return;
+    showRecent();
+    positionPicker();
+  });
+  document.addEventListener('pointerdown', e => {
+    if (picker.matches(':popover-open') && !picker.contains(e.target) && !toggle.contains(e.target)) closePicker();
+  }, true);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && picker.matches(':popover-open')) {
+      e.stopPropagation();
+      closePicker();
+      editor.focus();
+    }
+  }, true);
+  function mountPicker() {
+    const add = document.querySelector('[data-composer-navigation-target="add-context"], #composer-plus-btn');
+    const input = add?.closest('form')?.querySelector('[contenteditable=true].ProseMirror');
+    if (!input) return;
+    if (editor !== input) {
+      savedRange = null;
+      editor = input;
+    }
+    if (toggle.previousElementSibling !== add) add.after(toggle);
+  }
+  mountPicker();
+  document.addEventListener('selectionchange', rememberCaret);
+
   new MutationObserver(records=>{
+    if (!toggle.isConnected || !editor?.isConnected) {
+      if (picker.matches(':popover-open')) closePicker();
+      mountPicker();
+    }
     for(const r of records) {
+      if (picker.contains(r.target)) continue;
+      const el = r.type === 'characterData' ? r.target.parentElement : r.target;
+      if (!el || el.closest(preview)) continue;
+      if (r.type === 'characterData' || r.attributeName === 'data-talvt-turn-state') {
+        queuePreview(el);
+      } else if (r.type === 'childList') {
+        if (el.closest('p')) queuePreview(el);
+        else for (const node of r.addedNodes) if (node.nodeType === 1) queuePreview(node);
+      }
       if(r.type==='characterData') queue(r.target.parentElement);
       else if(r.type==='attributes') {
         if (r.attributeName === 'data-talvt-turn-state' || (r.oldValue || '').includes('result-streaming')) {
@@ -658,9 +1012,13 @@
         else for(const n of r.addedNodes) if(n.nodeType===1) queue(n);
       }
     }
+    for (const [p, copy] of mirrors) {
+      if (!p.isConnected || !p.closest(streaming) || copy.nextSibling !== p) queuePreview(p);
+    }
   }).observe(document.body,{
     subtree:true, childList:true, characterData:true, attributes:true,
     attributeFilter:['class','data-talvt-turn-state'], attributeOldValue:true
   });
+  queuePreview(document.body);
   queue(document.body);
 })();
