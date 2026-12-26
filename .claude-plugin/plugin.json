@@ -1,0 +1,8 @@
+{
+  "name": "hzlt-emochi",
+  "version": "0.1.0",
+  "description": "在 Claude Code 的回复里把 :qq[名称] 画成 QQ 表情，附带选表情面板和 hzlt-emochi 技能",
+  "author": { "name": "Project Hazelita" },
+  "homepage": "https://github.com/ProjectHazelita/hzlt-emochi",
+  "types": "./types/index.d.ts"
+}

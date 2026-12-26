@@ -1,0 +1,5 @@
+{
+  "name": "hzlt-emochi",
+  "owner": { "name": "Project Hazelita" },
+  "plugins": [{ "name": "hzlt-emochi", "source": "./" }]
+}
