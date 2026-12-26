@@ -7,8 +7,6 @@ import type { Piece } from './parse'
 
 
 const PANE = 'emochi-picker'
-// 人自己打的消息：终端输入框、桌面端（bridge）、SDK 宿主。通知、其他会话、插件发的不画。
-const HUMAN = new Set<string>(['composer', 'bridge', 'sdk'])
 const PAGE_SIZE = 40
 const ALL = Object.keys(NAMES).map(Number)
 const PAGES = 1 + Math.ceil(ALL.length / PAGE_SIZE)
@@ -105,7 +103,7 @@ function prefetch($: EngineInterface, ids: Iterable<number>): void {
 
 const pageIds = (at: number) => (at === 0 ? LEXICON : ALL.slice((at - 1) * PAGE_SIZE, at * PAGE_SIZE))
 
-async function draw($: EngineInterface, e: ResolveInput<'AssistantMessage' | 'UserMessage'>, text: string) {
+async function draw($: EngineInterface, e: ResolveInput<'AssistantMessage'>, text: string) {
   if (e.surface === 'vscode' || e.surface === 'mobile') return undefined
   const segments = segment(text)
   if (!segments) return undefined
@@ -203,11 +201,6 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     if (e.props.isSummary) return next(e)
-    return (await draw($, e, e.props.text)) ?? next(e)
-  })
-
-  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
-    if (!HUMAN.has(e.props.origin.kind)) return next(e)
     return (await draw($, e, e.props.text)) ?? next(e)
   })
 

@@ -97,7 +97,7 @@ test('没有表情的回复、VS Code 和手机都走原生', async ($, on) => {
   }
 })
 
-test('自己在桌面端发的消息也画，插件发的不画', async ($, on) => {
+test('用户消息保持原生（桌面端的气泡样式插件画不出来）', async ($, on) => {
   on('http.fetch', () => ({ value: { status: 404, ok: false, headers: {}, text: '' } }))
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
@@ -112,7 +112,7 @@ test('自己在桌面端发的消息也画，插件发的不画', async ($, on) 
       props: { text: '你好 :qq[咦]', origin: kind === 'plugin' ? { kind, name: 'x' } : { kind }, isExpanded: false },
     }) as const
   let ui = await $.ui.mount(user('bridge'))
-  expect(await ui.find({ type: 'Text', text: '[咦]' })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /native/ }))?.text).toBe('native')
   await ui.unmount()
   ui = await $.ui.mount(user('plugin'))
   expect((await ui.find({ type: 'Text', text: /native/ }))?.text).toBe('native')
